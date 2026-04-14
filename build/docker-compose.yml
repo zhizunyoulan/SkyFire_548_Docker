@@ -1,0 +1,112 @@
+# docker-compose.yml for AzerothCore.
+#
+# Start the server with `docker compose up -d --build`
+#
+# Don't make changes this file! make a `docker-compose.override.yml` and make your
+# changes there instead.
+
+services:
+  sf-database:
+    container_name: sf-database
+    image: mysql:8.4
+    networks:
+      - sf-network
+    ports:
+      - ${DOCKER_DB_EXTERNAL_PORT:-3306}:3306
+    environment:
+      - MYSQL_ROOT_PASSWORD=${DOCKER_DB_ROOT_PASSWORD:-password}
+    volumes:
+      - ${DOCKER_VOL_DB}:/var/lib/mysql
+    restart: unless-stopped
+    healthcheck:
+      test: "/usr/bin/mysql --user=root --password=$$MYSQL_ROOT_PASSWORD --execute \"SHOW DATABASES;\""
+      interval: 5s
+      timeout: 10s
+      retries: 40
+
+
+  sf-worldserver:
+    container_name: sf-worldserver
+    image: sf-worldserver:${DOCKER_IMAGE_TAG:-master}
+    build:
+      context: .
+      target: worldserver
+      dockerfile: docker/Dockerfile
+      args:
+        USER_ID: ${DOCKER_USER_ID:-1000}
+        GROUP_ID: ${DOCKER_GROUP_ID:-1000}
+        DOCKER_USER: ${DOCKER_USER:-ubuntu}
+    networks:
+      - sf-network
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    environment:
+      SF_DB_HOST: "sf-database"
+      SF_DB_PORT: 3306
+      SF_DB_USER: "root"
+      SF_DB_PASSWORD: "${DOCKER_DB_ROOT_PASSWORD:-password}"
+      SF_DB_AUTH: "auth"
+      SF_DB_CHARS: "characters"
+      SF_DB_WORLD: "world"
+    ports:
+      - ${DOCKER_WORLD_EXTERNAL_PORT:-8085}:8085
+      - ${DOCKER_SOAP_EXTERNAL_PORT:-7878}:7878
+    volumes:
+      - ${DOCKER_VOL_ETC:-./etc}:/skyfire/dist/etc
+      # [osxfs optimization]: https://stackoverflow.com/a/63437557/1964544
+      - ${DOCKER_VOL_LOGS:-./logs}:/skyfire/logs:delegated
+      # client data
+      - ${DOCKER_VOL_DATA:-ac-client-data}:/skyfire/data/:ro
+    depends_on:
+      sf-database:
+        condition: service_healthy
+
+  sf-authserver:
+    container_name: sf-authserver
+    image: sf-authserver:${DOCKER_IMAGE_TAG:-master}
+    build:
+      context: .
+      target: authserver
+      dockerfile: docker/Dockerfile
+      args:
+        USER_ID: ${DOCKER_USER_ID:-1000}
+        GROUP_ID: ${DOCKER_GROUP_ID:-1000}
+        DOCKER_USER: ${DOCKER_USER:-ubuntu}
+    networks:
+      - sf-network
+    tty: true
+    restart: unless-stopped
+    extra_hosts:
+      - "mop.blizzard.cn:${DOCKER_AUTH_REALM_HOST:-sf-worldserver}"
+    environment:
+      SF_DB_HOST: "sf-database"
+      SF_DB_PORT: 3306
+      SF_DB_USER: "root"
+      SF_DB_PASSWORD: "${DOCKER_DB_ROOT_PASSWORD:-password}"
+      SF_DB_AUTH: "auth"
+    volumes:
+      - ${DOCKER_VOL_ETC:-./etc}:/skyfire/dist/etc
+      # [osxfs optimization]: https://stackoverflow.com/a/63437557/1964544
+      - ${DOCKER_VOL_LOGS:-./logs}:/skyfire/logs:delegated
+    ports:
+      - ${DOCKER_AUTH_EXTERNAL_PORT:-3724}:3724
+    depends_on:
+      sf-database:
+        condition: service_healthy
+
+  sf-builder:
+    container_name: sf-builder
+    image: sf-builder:${DOCKER_IMAGE_TAG:-master}
+    build:
+      context: .
+      target: build
+      dockerfile: docker/Dockerfile
+    volumes:
+      - ${DOCKER_VOL_ETC:-./etc}:/skyfire/dist/etc
+      # [osxfs optimization]: https://stackoverflow.com/a/63437557/1964544
+      - ${DOCKER_VOL_LOGS:-./logs}:/skyfire/logs:delegated
+    profiles: [build]
+
+networks:
+  sf-network:
